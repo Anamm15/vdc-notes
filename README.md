@@ -185,102 +185,96 @@ curl -s -H "Authorization: Bearer <METRICS_TOKEN>" "$url/api/metrics/usage" | jq
 
 ---
 
-## 6. Tutorial Deploy ke Cloud Sendiri (VDC PaaS)
+## 6. Deploy dari Tenant Kosong (Fase 7 Poin 1)
 
-Jalankan dari folder `application/` menggunakan **akun tenant SaaS** (bukan akun provider).
+Jalankan dari checkout repo VDC Notes di komputer yang bisa menjangkau portal dan URL kampus. Gunakan akun **consumer** dari tenant tempat SaaS akan di-deploy. Akun pelanggan A dan B dibuat setelah deploy melalui halaman `/signup` VDC Notes.
 
-### Langkah 1 — Pasang CLI `paas`
+Siapkan Bash, Python 3, `curl`, `jq`, dan `openssl`. Tenant memerlukan akses ke registry image, kuota untuk container host dengan kapasitas PostgreSQL, router dan satu replika, serta satu port kampus untuk router.
+
+### 1. Unduh CLI dan login sebagai consumer
+
+Gunakan URL portal yang sama dengan demo Nginx fase 6.
 
 ```bash
-# Set kredensial tenant dan URL portal provider
-export VDC_PORTAL="http://<lab-pc>:8080"
-export VDC_USER="<tenant-user>"
-export VDC_PASS="<tenant-password>"
+read -rp 'URL portal PaaS: ' VDC_PORTAL
+VDC_PORTAL="${VDC_PORTAL%/}"
+curl -fsS "$VDC_PORTAL/addon/paas/health"
 
-# Unduh executable CLI paas dari portal provider
 mkdir -p "$HOME/.local/bin"
-curl -fsS "$VDC_PORTAL/addon/paas/client" -o "$HOME/.local/bin/paas"
-chmod 755 "$HOME/.local/bin/paas"
+curl -fsS "$VDC_PORTAL/addon/paas/client" -o "$HOME/.local/bin/paas" &&
+  chmod 755 "$HOME/.local/bin/paas"
 export PATH="$HOME/.local/bin:$PATH"
+
+paas login "$VDC_PORTAL"
+paas list
 ```
 
-### Langkah 2 — Buat storage PostgreSQL via PaaS CLI
+Masukkan username dan password consumer saat diminta. Untuk tenant yang belum memiliki aplikasi, `paas list` mengembalikan `[]`. Jika endpoint kesehatan portal melaporkan add-on PaaS tidak tersedia, minta provider mengaktifkan layanan PaaS fase 6 sebelum lanjut.
+
+### 2. Siapkan image aplikasi
+
+Jika image VDC Notes sudah tersedia, masukkan referensi lengkap beserta tag atau digest.
 
 ```bash
-# Wrapper untuk login tenant dan menjalankan paas storage create notes.
-bash deploy/setup-database.sh
+read -rp 'Referensi image VDC Notes: ' notes_image
 ```
 
-### Langkah 3 — Deploy manual untuk penerimaan fase 7 poin 1
+Jika image belum tersedia, jalankan blok berikut dari root repo VDC Notes pada mesin yang memiliki Docker dan akses tulis ke registry. Contoh ini memakai GitHub Container Registry. Pilih tag baru untuk setiap build.
+
+Jalankan `docker info --format '{{.ServerVersion}}'` sebelum build. Jika socket dimiliki grup `docker` dan `getent group docker` sudah mencantumkan akunmu, buka shell dengan `newgrp docker` di terminal Linux atau logout dan login kembali. Masukkan kembali nama image dan tag setelah membuka shell baru.
 
 ```bash
-# Deploy router + satu replika dan hubungkan dengan storage notes
-bash deploy/deploy.sh saas ghcr.io/<owner>/<repo>/saas:<commit-sha>
-
-# Verifikasi lewat URL aplikasi dengan dua akun baru
-python3 tests/check_isolation.py "$(paas list saas | jq -er '.[0].url')"
+read -rp 'Nama image (contoh ghcr.io/owner/vdc-notes): ' image_repo
+read -rp 'Tag rilis (contoh phase7-v1): ' image_tag
+notes_image="$image_repo:$image_tag"
+docker build -t "$notes_image" . &&
+  docker login ghcr.io &&
+  docker push "$notes_image"
 ```
 
-PaaS mengisi `DATABASE_URL` dari storage internal. Skrip menyimpan secret sesi dan metering di `deploy/.secrets/` (git-ignored). Simpan salinannya untuk deploy dari mesin lain. Untuk memilih storage lain, set `PAAS_STORAGE` sebelum menjalankan kedua skrip. Perubahan koneksi storage membatalkan cookie sesi yang lama.
+Container host perlu bisa menarik image tanpa login Docker dari komputer customer. Untuk image demo di GHCR yang boleh dibagikan, atur visibilitas package ke publik. Jika Docker CLI tersedia, periksa manifest dengan konfigurasi registry kosong agar pemeriksaan tidak memakai kredensial lokal.
 
-### Pipeline CI/CD fase 7 poin 2
+```bash
+(
+  registry_config=$(mktemp -d) || exit
+  trap 'rmdir -- "$registry_config"' EXIT
+  docker --config "$registry_config" manifest inspect "$notes_image" >/dev/null
+)
+```
 
-[Workflow Notes SaaS](../.github/workflows/notes-saas.yml) berjalan pada setiap push ke `main`. Pull request ke `main` menjalankan verifikasi kode sebelum merge. Setelah pipeline diaktifkan, rilis produksi dan rollback berjalan melalui workflow ini.
+### 3. Buat storage, lalu deploy SaaS
 
-1. **Test.** Job memasang dependensi dari lockfile, lalu menjalankan lint, type check, dan unit test. Jika salah satunya gagal, job publish terhenti.
-2. **Publish.** Runner kampus membangun folder `application/` menggunakan Dockerfile standalone dan mendorong `ghcr.io/<owner>/<repo>/saas:<commit-sha>`. Rerun memakai tag yang sudah terbit. Akun registry memakai `GITHUB_TOKEN` dengan hak `packages: write` pada job ini.
-3. **Staging.** Pipeline login ke PaaS sebagai akun tenant, deploy ke `saas-staging`, lalu memeriksa bahwa revisi baru `running` dan `/health` serta halaman `/login` merespons HTTP 200.
-4. **Produksi.** Setelah staging lulus, pipeline merekam image aktif dan deploy image SHA yang sama ke `saas` lewat rolling update PaaS. Smoke test juga memeriksa URL tetap, image tiap replika, dan `physical_host_id` berbeda jika replikanya lebih dari satu.
-5. **Rollback.** Jika rollout atau smoke test produksi gagal, pipeline menerapkan kembali image sebelumnya dan mengulangi verifikasi. Run tetap berstatus gagal supaya rilis bermasalah terlihat. Pada rilis perdana, log melaporkan jika belum ada revisi untuk dipulihkan.
+```bash
+notes_url=$(bash deploy/deploy.sh saas "$notes_image" notes) &&
+  printf '%s\n' "$notes_url"
+```
 
-#### Setup sekali di GitHub dan host provider
+Skrip memakai sesi `paas` dari langkah 1 dan menjalankan urutan berikut.
 
-- Pasang self-hosted runner GitHub Actions Linux berlabel `vdc` pada PC kampus di luar cluster. Runner memerlukan Docker yang dapat diakses akun runner, Python 3, Bash, curl, jq, dan akses ke GitHub, GHCR, portal, serta URL aplikasi kampus. Untuk runner yang juga menjalankan workflow IaC, pasang tool dan collection Ansible sesuai playbook infrastruktur.
-- Pastikan Cloud API, CaaS, portal dan PaaS aktif dengan kode terbaru. Produksi dengan dua replika memerlukan spoke `Ready` pada dua host fisik. Aktifkan akses internet tenant agar container host dapat menarik image.
-- Buat GitHub Environments `notes-staging` dan `notes-production`, batasi deployment keduanya ke `main`, dan isi tabel berikut di setiap environment. Gunakan akun consumer khusus pipeline. Kedua environment dapat menunjuk tenant yang sama jika kuotanya mencukupi.
+1. `paas storage create notes` menyiapkan `paasdb-notes` di jaringan internal tenant. Tunggu hasil dengan `state: running`. Jalankan perintah tersebut sendiri terlebih dahulu jika ingin memeriksa hasil storage sebelum deploy. Skrip akan memakai kembali storage dengan nama yang sama.
+2. `paas deploy saas IMAGE --port 8080 --storage notes` menjalankan aplikasi. Pada deploy pertama, skrip meneruskan `SESSION_SECRET` acak melalui `--env-file` sementara. Tenant kosong mendapat satu replika. Deploy ulang aplikasi aktif mempertahankan secret dan jumlah replika.
+3. Skrip memastikan replika `running` serta `/` dan `/health` mengembalikan HTTP 200. URL kampus ditulis ke stdout.
 
-  | Jenis | Nama | Isi |
-  | --- | --- | --- |
-  | Variable | `PAAS_ENDPOINT` | Origin portal yang dapat dijangkau runner, misalnya `http://lab-pc:8080`. Bisa diatur di tingkat repo jika sama. |
-  | Secret | `VDC_USER`, `VDC_PASS` | Kredensial consumer tenant tujuan. |
-  | Secret | `SESSION_SECRET` | Secret stabil minimal 32 karakter. Gunakan `openssl rand -hex 32` saat membuatnya. |
-  | Secret | `METRICS_TOKEN` | Token stabil untuk meter SaaS, juga dapat dibuat dengan `openssl rand -hex 32`. |
+`notes` adalah nama binding storage untuk tenant cloud yang sedang login. PaaS memasang `PAAS_STORAGE=notes` dan `DATABASE_URL` berisi endpoint serta kredensial PostgreSQL pada server aplikasi. Saat daftar, setiap pelanggan SaaS mendapat ID sendiri. Aplikasi mengambil ID tersebut dari sesi dan memakai `user_id` pada setiap operasi catatan. Sesi juga terikat ke koneksi storage, sehingga pergantian koneksi membatalkan sesi lama. Untuk deploy ulang yang harus memakai data yang sama, gunakan nama storage yang sama.
 
-- Untuk membatasi rilis produksi ke pipeline, gunakan tenant produksi terpisah dan simpan kredensial deploy-nya di environment `notes-production`. PaaS tetap memberi akses deploy pada akun consumer lain yang memiliki akses ke tenant yang sama.
-- Pastikan package GHCR dapat di-pull container host tanpa login. Bila package baru masih privat, push pertama membuat package, lalu job berhenti pada pemeriksaan pull. Ubah visibility package ke publik bila diizinkan untuk image demo, lalu rerun job. [Dokumentasi GHCR](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
-- Deploy pertama dapat berjalan dari tenant kosong. Pipeline membuat storage `notes-stage` dan `notes` serta memasang secret aplikasi melalui file sementara. CaaS menyimpan kredensial PostgreSQL dan PaaS menyuntikkan `DATABASE_URL`. Rilis selanjutnya memakai binding, env, dan jumlah replika yang sedang aktif. Jika mengaktifkan pipeline pada deploy manual, pastikan staging sudah memakai storage sendiri dan salin secret yang sudah aktif ke GitHub. Perubahan GitHub Secrets pada aplikasi yang sudah aktif memerlukan rotasi env terencana.
+### 4. Buktikan isolasi dua pelanggan
 
-#### Bukti pengujian CI/CD
+```bash
+paas list saas | jq '.[0] | {url, replicas}'
+python3 tests/check_isolation.py "$notes_url"
+```
 
-- Push perubahan kecil VDC Notes yang lulus tes ke `main`. Simpan URL run yang menunjukkan keempat job berhasil. Periksa `paas list saas` dengan akun tenant dan cocokkan tag image aktif dengan SHA commit.
-- Untuk bukti tes gagal, gunakan PR dengan assertion yang sengaja salah, atau gunakan repo uji untuk membuktikan bahwa push ke `main` berhenti di job `test`. Simpan log kegagalan dan cek bahwa image aktif tetap pada SHA sebelumnya.
-- Uji rollback di tenant uji yang sudah punya rilis sehat. Buat revisi yang gagal pada smoke test produksi, misalnya gangguan terkontrol pada respons `/health` produksi di lingkungan uji. Pastikan run gagal dengan log pemulihan, dan `paas list saas` serta `/health` menunjukkan image lama kembali sehat.
+Hasil `PASS` berarti dua akun baru berhasil mendaftar dan menyimpan catatan masing-masing. Daftar hanya memuat catatan milik akun yang sedang login. Permintaan baca, ubah, dan hapus catatan akun lain mendapat HTTP 404 pada kedua arah. Skrip menghapus catatan yang dibuatnya setelah pengujian. Simpan output untuk bukti fase 7 poin 1.
+
+Untuk memperagakan hasil lewat UI, buka `$notes_url/signup` dalam dua profil browser terpisah, daftar dengan email berbeda, lalu buat satu catatan di masing-masing profil. Buka halaman **Notes** pada kedua profil dan tunjukkan catatan yang dapat dilihat masing-masing akun.
+
+Jika perlu mendiagnosis deploy, jalankan `paas logs saas`. Untuk gangguan koneksi PostgreSQL, `paas storage create notes` memeriksa atau menyalakan storage yang sama.
 
 ---
 
-## 7. Backup & Recovery Saat Spoke Hilang
+## 7. Persistensi Storage
 
-Replika Next.js bersifat *stateless*. Data disimpan oleh container `paasdb-notes` pada host yang menjalankannya:
-
-```bash
-# Ambil backup database berkala (mis. lewat cron) ke deploy/backups/
-bash deploy/backup.sh
-```
-
-Jika spoke yang menjalankan `paasdb-notes` hilang:
-1. Hapus container `paasdb-notes` yang mati lewat portal CaaS.
-2. Buat ulang database, pulihkan backup terbaru, lalu arahkan ulang `DATABASE_URL`:
-
-```bash
-# 1. Buat ulang storage notes di spoke yang masih aktif
-bash deploy/setup-database.sh
-
-# 2. Restore file backup terbaru
-bash deploy/restore.sh deploy/backups/notes-<timestamp>.sql.gz
-
-# 3. Jalankan ulang job produksi dari workflow Notes SaaS untuk SHA aktif.
-# PaaS membaca kembali binding storage dan memperbarui alamat DATABASE_URL.
-```
+Rollout, scaling, atau penghapusan aplikasi mempertahankan storage. Data juga bertahan ketika PostgreSQL di-restart pada container yang sama. Kehilangan container PostgreSQL, disk, atau spoke yang menampungnya memerlukan pemulihan dari backup.
 
 ---
 
