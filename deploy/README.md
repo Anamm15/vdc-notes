@@ -68,12 +68,11 @@ Pakai PC kampus **di luar cluster** yang bisa menjangkau portal (`http://<lab-pc
 Runner GitHub terdaftar **per repo**. Runner `vdc` yang sudah melayani `FP-awan-petir` (pipeline PaaS atau iac-lab) tidak otomatis melayani `vdc-notes`. Daftarkan runner kedua di PC yang sama. Skrip iac-lab mendukung ini lewat `VDC_RUNNER_DIR`.
 
 1. Di GitHub, buka **vdc-notes → Settings → Actions → Runners → New self-hosted runner**, lalu salin token-nya (berlaku 1 jam). Perlu akses admin ke repo `vdc-notes`.
-2. Pasang runner dengan skrip dari repo provider. Skrip ini memberi label `vdc` dan menjalankan runner sebagai service:
+2. Pasang runner dengan skrip dari repo provider. Skrip ini memberi label `vdc` dan menjalankan runner sebagai service. Contoh di bawah dijalankan dari root clone `vdc-notes`, dengan clone `FP-awan-petir` berada di sebelahnya (`../FP-awan-petir`). Jika letaknya lain, sesuaikan path skripnya saja. `VDC_RUNNER_DIR` adalah folder instalasi runner, boleh di mana saja selama berbeda dari folder runner `FP-awan-petir`:
 
    ```bash
-   cd ~/Belajar-cloud-fp
-   VDC_RUNNER_DIR=$HOME/actions-runner-vdc-notes \
-     bash FP-awan-petir/iac-lab/ex4-cicd/runner/setup-runner.sh https://github.com/Anamm15/vdc-notes <TOKEN> vdc-notes-runner
+   export VDC_RUNNER_DIR="$HOME/actions-runner-vdc-notes"
+   bash ../FP-awan-petir/iac-lab/ex4-cicd/runner/setup-runner.sh https://github.com/Anamm15/vdc-notes <TOKEN> vdc-notes-runner
    ```
 
 3. Pasang Docker untuk akun runner, lalu restart service runner supaya grup barunya terbaca:
@@ -81,7 +80,7 @@ Runner GitHub terdaftar **per repo**. Runner `vdc` yang sudah melayani `FP-awan-
    ```bash
    sudo apt-get install -y docker.io jq curl python3
    sudo usermod -aG docker "$USER"
-   cd ~/actions-runner-vdc-notes && sudo ./svc.sh stop && sudo ./svc.sh start
+   (cd "$VDC_RUNNER_DIR" && sudo ./svc.sh stop && sudo ./svc.sh start)   # folder runner dari langkah 2
    docker info --format '{{.ServerVersion}}'      # di sesi login baru: harus mencetak versi, bukan "permission denied"
    ```
 
@@ -123,10 +122,9 @@ Container host menarik image **tanpa login**. Push pertama membuat package `vdc-
 
 ## 3. Menjalankan
 
-**Rilis normal.** Ubah sesuatu di aplikasi, lalu commit dan push ke `main`:
+**Rilis normal.** Ubah sesuatu di aplikasi, lalu commit dan push ke `main` dari root clone `vdc-notes`:
 
 ```bash
-cd ~/Belajar-cloud-fp/application
 git add src/app/page.tsx
 git commit -m "SaaS: ubah teks halaman depan"
 git push origin main
@@ -197,7 +195,7 @@ python3 -m unittest discover -s deploy -p 'test_*.py' -v
 | Gejala | Penyebab | Tindakan |
 | --- | --- | --- |
 | Run tidak muncul setelah push | commit hanya mengubah file `.md` | memang begitu (filter `paths-ignore`). Pakai **Run workflow** jika perlu. |
-| `publish` menunggu terus (*queued*) | tidak ada runner `vdc` yang online **untuk repo vdc-notes** | cek **vdc-notes → Settings → Actions → Runners**, lalu `sudo ~/actions-runner-vdc-notes/svc.sh status` di PC runner |
+| `publish` menunggu terus (*queued*) | tidak ada runner `vdc` yang online **untuk repo vdc-notes** | cek **vdc-notes → Settings → Actions → Runners**, lalu `cd <folder-runner> && sudo ./svc.sh status` di PC runner (folder `VDC_RUNNER_DIR` dari bagian 2.1) |
 | `permission denied … docker.sock` | akun runner belum masuk grup `docker` | bagian 2.1 langkah 3, restart service runner |
 | `Container hosts need anonymous pull access` | package GHCR privat | bagian 2.4 |
 | `needs SESSION_SECRET … for its first deploy` | secret belum diisi di environment | bagian 2.3 |
