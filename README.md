@@ -270,6 +270,12 @@ Untuk memperagakan hasil lewat UI, buka `$notes_url/signup` dalam dua profil bro
 
 Jika perlu mendiagnosis deploy, jalankan `paas logs saas`. Untuk gangguan koneksi PostgreSQL, `paas storage create notes` memeriksa atau menyalakan storage yang sama.
 
+### 5. Rilis berikutnya lewat pipeline CI/CD
+
+Deploy manual di atas hanya untuk penerimaan awal. Setelah [pipeline CI/CD](.github/workflows/ci-cd.yml) aktif, produksi **hanya** berubah lewat push ke `main`: test → image `saas:<commit-sha>` di GHCR → staging `saas-staging` → produksi `saas` (rolling update) → rollback otomatis jika smoke test produksi gagal. Rollback manual ke tag lama juga lewat pipeline (**Run workflow** dengan input `image`).
+
+Setup runner, secret, environment GitHub, latihan rollback, dan bukti D4 ada di [Panduan CI/CD](deploy/README.md).
+
 ---
 
 ## 7. Persistensi Storage

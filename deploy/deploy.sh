@@ -30,11 +30,19 @@ replicas=$(jq -er 'if length == 0 then 0 else .[0].replicas | length end' <<<"$c
 args=(deploy "$app" "$image" --port 8080 --storage "$storage")
 if [[ $replicas == 0 ]]; then
     # PaaS retains the environment of an active deployment on subsequent runs.
+    # METRICS_TOKEN turns on /api/metrics/usage for the SaaS meter (P5). It is kept in
+    # deploy/.secrets/metrics-token (git-ignored) unless METRICS_TOKEN is already set.
     umask 077
     env_file=$(mktemp)
     trap 'rm -f -- "$env_file"' EXIT
-    session_secret=$(openssl rand -hex 32)
-    printf '{"SESSION_SECRET":"%s"}\n' "$session_secret" >"$env_file"
+    secrets="$(dirname "${BASH_SOURCE[0]}")/.secrets"
+    mkdir -p "$secrets"
+    if [[ -z ${METRICS_TOKEN:-} ]]; then
+        [[ -s $secrets/metrics-token ]] || openssl rand -hex 32 >"$secrets/metrics-token"
+        METRICS_TOKEN=$(<"$secrets/metrics-token")
+    fi
+    session_secret=${SESSION_SECRET:-$(openssl rand -hex 32)}
+    jq -n --arg s "$session_secret" --arg m "$METRICS_TOKEN" '{SESSION_SECRET: $s, METRICS_TOKEN: $m}' >"$env_file"
     args+=(--env-file "$env_file")
 fi
 
