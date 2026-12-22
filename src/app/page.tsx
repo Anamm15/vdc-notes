@@ -9,7 +9,7 @@ export default async function Home() {
   return (
     <>
       <section className="hero">
-        <h1>Your notes, kept private version 2.0</h1>
+        <h1>Your notes, kept private New Version 2.0</h1>
         <p>
           A multi-tenant notes service running on our own cloud: IaaS and containers at the
           bottom, our PaaS in the middle, and this SaaS on top.
